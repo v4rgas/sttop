@@ -574,9 +574,12 @@ def cmd_record(config: Config, args) -> int:
     # writing to it mid-session paints over the UI, which is unreadable and
     # cannot be redrawn away.
     with stderr_to(log_path):
-        path = SttopApp(config, args.title, cipher=cipher).run()
+        app = SttopApp(config, args.title, cipher=cipher)
+        path = app.run()
 
-    if path:
+    if app.discarded:
+        print("session discarded")
+    elif path:
         print(f"transcript: {path}")
         _sync_after_record(config)
     else:

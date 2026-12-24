@@ -276,3 +276,75 @@ def test_tui_explains_recording_loading_catchup_and_live_states():
             assert "Recording stopped" in str(banner.render())
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("theme", ["textual-dark", "ansi-dark", "ansi-light"])
+def test_drag_selects_part_of_a_turn_and_ctrl_c_copies_it(theme):
+    async def run():
+        config = Config()
+        config.ui.theme = theme
+        app = SttopApp(config)
+        copied: list[str] = []
+        finished: list[bool] = []
+
+        async def stop():
+            finished.append(True)
+
+        app.engine.stop = stop
+        async with app.run_test(size=(80, 20)) as pilot:
+            app.copy_to_clipboard = copied.append
+            log = app.query_one("TranscriptLog")
+            log.add(Utterance("system", "spk1", 15.0, 16.0, LONG))
+            log.add(Utterance("mic", "you", 17.0, 18.0, "vale"))
+            await pilot.pause()
+
+            async def drag(start, end):
+                await pilot.mouse_down(log, offset=start)
+                await pilot.hover(log, offset=end)
+                await pilot.mouse_up(log, offset=end)
+                await pilot.pause()
+
+            left = log.lines[0].text.index("Loading") + 1  # padding of the log
+            await drag((left, 0), (left + 7, 0))
+            assert not log.auto_scroll
+            [selected] = log.render_line(0).crop(left - 1, left + 6)
+            assert selected.text == "Loading"
+            assert selected.style.bgcolor != log.rich_style.bgcolor
+            assert selected.style.color != selected.style.bgcolor
+            await pilot.press("ctrl+c")
+            # Across the wrap: one line, without the gutter.
+            await drag((left, 0), (70, 1))
+            await pilot.press("ctrl+c")
+            assert not finished
+
+            await pilot.click(log, offset=(left, 0))
+            await pilot.pause()
+            assert log.auto_scroll
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+            assert finished
+        return copied
+
+    word, turn = asyncio.run(run())
+    assert word.strip() == "Loading"
+    assert "\n" not in turn and "  " not in turn
+    assert LONG.startswith(turn) and len(turn) > 70
+
+
+def test_quit_without_saving_discards_the_session(tmp_path):
+    async def run():
+        app = SttopApp(Config())
+        discarded: list[bool] = []
+
+        async def discard():
+            discarded.append(True)
+
+        app.engine.discard = discard
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("q", "x", "ctrl+d")
+            await pilot.pause()
+        assert discarded and app.discarded
+        assert app.return_value is None
+
+    asyncio.run(run())

@@ -357,6 +357,8 @@ def run_record(monkeypatch, tmp_path, app_run):
     from sttop.config import Config
 
     class FakeApp:
+        discarded = False
+
         def __init__(self, config, title, cipher=None):
             pass
 

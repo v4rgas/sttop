@@ -298,6 +298,22 @@ class Engine:
         await self._drain(drain_timeout)
         return self._release()
 
+    async def discard(self) -> None:
+        """Stop and delete the session: its transcript and any saved audio.
+
+        Speech still waiting is dropped, not transcribed.
+        """
+        files = []
+        if self.journal is not None:
+            files = [self.journal.path, self._wav_path(MIC), self._wav_path(SYSTEM)]
+        await self._stop_capture()
+        while not self._queue.empty():
+            self._queue.get_nowait()
+        await self.stop()
+        for path in files:
+            if path is not None:
+                path.unlink(missing_ok=True)
+
     async def _stop_capture(self) -> None:
         self._running = False
         for capture in self._captures:

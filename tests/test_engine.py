@@ -62,6 +62,27 @@ def test_stop_hands_back_the_transcript_once(tmp_path):
     assert asyncio.run(engine.stop()) is None
 
 
+def test_discard_deletes_the_session_without_transcribing_the_backlog(tmp_path):
+    engine, transcriber, _ = started_engine(tmp_path)
+    engine.config.audio.save_wav = True
+    engine.config.audio_dir = str(tmp_path)
+    wav = engine._wav_path("mic")
+    wav.write_bytes(b"audio")
+    path = engine.journal.path
+    transcribed = []
+    transcriber.transcribe = transcribed.append
+
+    async def run():
+        engine._queue.put_nowait(Segment("mic", b"late", 1.0, 2.0))
+        engine._consumer = asyncio.create_task(engine._load_and_consume())
+        await engine.discard()
+
+    asyncio.run(run())
+    assert not path.exists() and not wav.exists()
+    assert transcribed == []
+    assert transcriber.closed
+
+
 def test_a_finished_session_is_not_still_reported_as_live(tmp_path):
     engine, _, _ = started_engine(tmp_path)
     assert engine.status().utterances == 1

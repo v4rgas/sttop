@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from enum import Enum
 from pathlib import Path
 
+from rich.segment import Segment
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
+from textual.selection import Selection
+from textual.strip import Strip
 from textual.suggester import Suggester
 from textual.widgets import Footer, Input, ProgressBar, RichLog, Static
 
@@ -136,7 +141,12 @@ class TranscriptLog(RichLog):
     Each utterance is a two-column grid rather than one padded string, so a
     line that wraps continues *under the text*, not back at the left margin
     where it reads as a new speaker's turn.
+
+    Drag to select. RichLog has no text selection of its own, so this maps
+    screen cells to log lines, paints the selection and extracts its text.
     """
+
+    ALLOW_SELECT = True
 
     def __init__(self) -> None:
         super().__init__(wrap=True, markup=True, auto_scroll=True)
@@ -144,6 +154,8 @@ class TranscriptLog(RichLog):
         #: Widest label seen, so the gutter fits renamed speakers ("Ana",
         #: "Interviewer") instead of clipping them to spk-sized boxes.
         self._label_width = 4
+        #: Whether the log followed new lines before a selection paused that.
+        self._was_at_end = True
 
     def color_for(self, speaker: str) -> str:
         if speaker == SELF_LABEL:
@@ -180,6 +192,48 @@ class TranscriptLog(RichLog):
         grid.add_row(stamp, speaker, Text(utterance.text))
         self.write(grid)
 
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        scroll_x, scroll_y = self.scroll_offset
+        line = scroll_y + y
+        if line >= len(self.lines):
+            return strip
+        selection = self.text_selection
+        span = selection.get_span(line) if selection else None
+        if span is not None:
+            start, end = span
+            end = strip.cell_length if end == -1 else end
+            style = self.screen.get_component_rich_style("screen--selection")
+            if style.color == style.bgcolor:
+                # How Textual resolves "keep the text's own color" themes.
+                style = Style(bgcolor=style.bgcolor)
+            selected = Segment.apply_style(strip.crop(start, end), post_style=style)
+            strip = Strip.join([strip.crop(0, start), Strip(selected), strip.crop(end)])
+        return strip.apply_offsets(scroll_x, line)
+
+    def selection_updated(self, selection: Selection | None) -> None:
+        # New lines must not scroll the text away from under the mouse.
+        if selection is not None and self.auto_scroll:
+            self._was_at_end = self.is_vertical_scroll_end
+            self.auto_scroll = False
+        elif selection is None and not self.auto_scroll:
+            self.auto_scroll = True
+            if self._was_at_end:
+                self.scroll_end(animate=False)
+        self.refresh()
+
+    def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        """The selected text, with each wrapped turn joined back into one line."""
+        rows = selection.extract("\n".join(line.text for line in self.lines))
+        turns: list[str] = []
+        for row in rows.split("\n"):
+            # Only the wrapped rows of a turn leave the timestamp column blank.
+            if turns and row.startswith(" "):
+                turns[-1] = f"{turns[-1]} {row.strip()}".rstrip()
+            else:
+                turns.append(row.strip())
+        return "\n".join(turns), "\n"
+
     def note(self, message: str) -> None:
         """An aside from the app itself - warnings, merges, errors."""
         self.write(Text(message, style="dim"), shrink=True)
@@ -196,12 +250,18 @@ class NameSuggester(Suggester):
         return next(iter(name_candidates(self.directory, value)), None)
 
 
-class NameScreen(ModalScreen[str | None]):
+class Leave(Enum):
+    """What NameScreen can answer besides a name to save under."""
+
+    DISCARD = "discard"
+
+
+class NameScreen(ModalScreen[str | Leave | None]):
     """Asked on the way out: where to file the session, e.g. `micelio/daily`.
 
     Tab completes against existing folders and names; Tab again cycles the
     other matches for what was typed. Enter files it (empty keeps the dated
-    default name), Escape goes back to recording.
+    default name), Escape goes back to recording, Ctrl+D throws the session away.
     """
 
     CSS = """
@@ -217,6 +277,8 @@ class NameScreen(ModalScreen[str | None]):
     BINDINGS = [
         Binding("tab", "complete", show=False, priority=True),
         Binding("escape", "cancel", show=False),
+        # Priority: the text field binds ctrl+d to delete a character.
+        Binding("ctrl+d", "discard", show=False, priority=True),
     ]
 
     def __init__(self, directory: Path) -> None:
@@ -231,6 +293,7 @@ class NameScreen(ModalScreen[str | None]):
             suggester = NameSuggester(self.directory)
             yield Input(placeholder="folder/name", suggester=suggester)
             yield Static("tab complete · enter save & quit · esc back")
+            yield Static("ctrl+d quit without saving")
 
     def action_complete(self) -> None:
         field = self.query_one(Input)
@@ -242,6 +305,9 @@ class NameScreen(ModalScreen[str | None]):
                 return
         field.value = self._cycle[self._at]
         field.cursor_position = len(field.value)
+
+    def action_discard(self) -> None:
+        self.dismiss(Leave.DISCARD)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -291,6 +357,8 @@ class SttopApp(App):
         self.journal_path: Path | None = None
         self._pull_worker = None
         self._finishing = False
+        #: The user chose to delete this session on the way out.
+        self.discarded = False
         self._pipeline_banner = False
         # Resolved before Textual grabs the terminal - the OSC 11 query needs
         # raw mode and a tty that nobody else is reading.
@@ -374,6 +442,9 @@ class SttopApp(App):
         status = self.engine.status()
         self.query_one(StatusBar).render_status(status)
         self.query_one("#loading-progress", ProgressBar).display = bool(status.loading)
+        if self.discarded:
+            self._banner("discarding session…")
+            return
         if self._finishing:
             message = (
                 f"Recording stopped — {status.loading.lower()}; "
@@ -432,6 +503,10 @@ class SttopApp(App):
         lines = self.engine.status().utterances
         self._banner(f"copied {lines} line(s) so far to clipboard")
 
+    def copy_to_clipboard(self, text: str) -> None:
+        super().copy_to_clipboard(text)
+        self._banner("copied to clipboard")
+
     def action_rename(self) -> None:
         field = self.query_one("#rename", Input)
         field.add_class("visible")
@@ -481,22 +556,31 @@ class SttopApp(App):
             self.query_one(TranscriptLog).note(f"— {message}")
 
     async def action_quit(self) -> None:
+        if self._finishing:
+            return
         if self.journal_path is None:  # nothing recorded to name
             await self.action_finish()
             return
 
-        def named(name: str | None) -> None:
-            if name is not None:
-                self.run_worker(self.action_finish(name))
+        def answered(answer: str | Leave | None) -> None:
+            if answer is Leave.DISCARD:
+                self.discarded = True
+                self.run_worker(self.action_finish())
+            elif answer is not None:
+                self.run_worker(self.action_finish(answer))
 
-        self.push_screen(NameScreen(Path(self.config.sessions_dir)), named)
+        self.push_screen(NameScreen(Path(self.config.sessions_dir)), answered)
 
     async def action_finish(self, name: str = "") -> None:
         # Awaiting the drain keeps the UI painting while the last few segments
         # finish transcribing, instead of freezing on the way out.
         self._finishing = True
-        self._banner("stopping recording; finishing buffered speech…")
-        stopping = asyncio.create_task(self.engine.stop(), name="stop-recording")
+        self._banner(
+            "discarding session…" if self.discarded
+            else "stopping recording; finishing buffered speech…"
+        )
+        ending = self.engine.discard() if self.discarded else self.engine.stop()
+        stopping = asyncio.create_task(ending, name="stop-recording")
         if self._pull_worker is not None:
             # A pull still in flight finishes first: quitting mid-rebase would
             # leave the repo for the close-time sync to untangle.

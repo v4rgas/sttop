@@ -49,7 +49,9 @@ uvx sttop --help                     # all commands and options
 | Key | Action |
 | --- | --- |
 | `q` | Name the session and quit |
-| `ctrl+c` | Quit without naming |
+| `q`, then `ctrl+d` | Quit without saving: deletes the transcript and any saved audio |
+| drag, then `ctrl+c` | Copy the selected text |
+| `ctrl+c` | With nothing selected, save and quit without naming |
 | `space` | Pause / resume |
 | `r` | Rename a speaker throughout the transcript |
 | `y` | Copy the transcript so far |
