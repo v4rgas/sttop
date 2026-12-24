@@ -14,16 +14,20 @@ from pathlib import Path
 from ..config import SttConfig
 from .base import Transcript
 
-MAC_APP = Path.home() / "Applications/Silabro.app/Contents/MacOS/Silabro"
+#: Where Silabro's installer puts it. A desktop shortcut can start sttop with a
+#: PATH that lacks ~/.local/bin, and the macOS app is never on PATH.
+INSTALLED = Path.home() / (
+    "Applications/Silabro.app/Contents/MacOS/Silabro"
+    if platform.system() == "Darwin"
+    else ".local/bin/silabro"
+)
 
 #: Covers Silabro's own limits for its two requests (45 s each on macOS).
 TIMEOUT_S = 100
 
 
 def _executable() -> str:
-    found = shutil.which("silabro")
-    if found is None and platform.system() == "Darwin" and MAC_APP.exists():
-        found = str(MAC_APP)
+    found = shutil.which("silabro") or shutil.which(INSTALLED)
     if found is None:
         raise RuntimeError("Silabro is not installed: https://github.com/v4rgas/silabro")
     return found

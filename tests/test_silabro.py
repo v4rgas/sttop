@@ -31,8 +31,16 @@ def test_setup_problem_stops_the_session_with_silabros_message(install):
         stt.build(SttConfig(backend="silabro"))
 
 
+def test_finds_the_installed_app_when_path_lacks_it(install, monkeypatch, tmp_path):
+    install("cat >/dev/null; echo hola")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr("sttop.stt.silabro.INSTALLED", tmp_path / "silabro")
+    transcriber = stt.build(SttConfig(backend="silabro"))
+    assert transcriber.transcribe(b"\0\0").text == "hola"
+
+
 def test_missing_silabro_says_how_to_get_it(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr("sttop.stt.silabro.MAC_APP", tmp_path / "missing")
+    monkeypatch.setattr("sttop.stt.silabro.INSTALLED", tmp_path / "missing")
     with pytest.raises(RuntimeError, match="github.com/v4rgas/silabro"):
         stt.build(SttConfig(backend="silabro"))

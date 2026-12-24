@@ -1,6 +1,6 @@
 """sttop - live speech-to-text monitor for the terminal."""
 
-__version__ = "0.14.0"
+__version__ = "0.14.1"
 
 SAMPLE_RATE = 16_000
 FRAME_MS = 20
