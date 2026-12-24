@@ -69,6 +69,14 @@ Choose explicitly with `sttop --backend mlx` or `sttop --backend onnx`, or set
 it falls back to ONNX if MLX dependencies are missing. Explicit MLX requests and
 model-loading failures report an error instead.
 
+To transcribe with Groq's Whisper instead, install
+[Silabro](https://github.com/v4rgas/silabro), save your Groq key in it, and run
+`sttop --backend silabro`. **This sends your mic and the system audio, including
+other people's voices, to Groq.** It uses Silabro's language, formatting prompt,
+and output rules. Groq charges for each utterance, with a 10-second minimum, and
+Silabro's menu shows the cost under **Transcribe**. Speaker labels still run on
+your machine.
+
 The default model is [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra),
 Moondream's post-trained Parakeet TDT 0.6B v3: same size and speed, lower
 word error rate. NVIDIA's v3 and v2 are still available with

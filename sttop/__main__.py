@@ -42,8 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--system", help="system/monitor source name or substring")
     record.add_argument("-m", "--model", help="override the default Parakeet model")
     record.add_argument(
-        "--backend", choices=("auto", "onnx", "mlx"),
-        help="transcription engine (default: MLX on Apple Silicon, ONNX elsewhere)",
+        "--backend", choices=("auto", "onnx", "mlx", "silabro"),
+        help="transcription engine (default: MLX on Apple Silicon, ONNX elsewhere; "
+        "silabro sends audio to Groq)",
     )
     record.add_argument(
         "--language", help="language tag for transcript metadata (speech is autodetected)"

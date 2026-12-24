@@ -53,6 +53,8 @@ class VadConfig:
 class SttConfig:
     #: "auto" uses MLX on Apple Silicon and ONNX on other platforms.
     #: Set "onnx" to force CPU transcription, or "mlx" to require MLX.
+    #: "silabro" sends the audio, system audio included, to Groq through the
+    #: Silabro app, with its key, language, prompt and rules. It ignores model.
     backend: str = "auto"
     #: Blank picks the default multilingual Parakeet model.
     model: str = ""

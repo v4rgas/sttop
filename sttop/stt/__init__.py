@@ -1,4 +1,4 @@
-"""Local speech-to-text with Parakeet."""
+"""Speech-to-text: local Parakeet by default, Silabro on request."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from .base import Transcriber, Transcript, pcm_to_float32
 __all__ = ["DEFAULT_MODEL", "Transcriber", "Transcript", "build", "pcm_to_float32"]
 
 DEFAULT_MODEL = "parakeet-ultra"
+BACKENDS = ("auto", "onnx", "mlx", "silabro")
 MLX_MODELS = {
     "parakeet-ultra": "selcukkubur/parakeet-ultra-mlx",
     **{
@@ -29,11 +30,15 @@ def build(config: SttConfig) -> Transcriber:
     """Resolve defaults without changing the caller's configuration."""
     from .parakeet import ParakeetTranscriber
 
-    if config.backend not in ("auto", "onnx", "mlx"):
-        raise ValueError("stt.backend must be auto, onnx, or mlx")
+    if config.backend not in BACKENDS:
+        raise ValueError(f"stt.backend must be one of: {', '.join(BACKENDS)}")
     resolved = replace(
         config, model=config.model or DEFAULT_MODEL, language=config.language or None
     )
+    if config.backend == "silabro":
+        from .silabro import SilabroTranscriber
+
+        return SilabroTranscriber(resolved)
     wants_mlx = config.backend == "mlx" or (
         config.backend == "auto" and (
             resolved.model.startswith("mlx-community/")
